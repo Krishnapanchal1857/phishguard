@@ -1,0 +1,114 @@
+# NetworkPolicies for the sandbox namespace (phishguard-sandbox).
+#
+# Sandboxes receive NO credentials and run on a dedicated, tainted node pool
+# (see sandbox-*.yaml). These policies are the network half of that boundary:
+#
+#   * default-deny all ingress and egress for every sandbox pod;
+#   * sandbox-fetch may resolve DNS and reach ONLY the allowlisting egress proxy
+#     on TCP 3128 (phishguard-egress namespace, PLACEHOLDER name);
+#   * sandbox-file and sandbox-qr have NO egress rule at all (DNS included);
+#   * ingress is allowed only from api/worker pods in the phishguard namespace on
+#     the three service ports.
+#
+# KNOWN INTEGRATION GAP (documented in infrastructure/cloud/README.md):
+#   The current backend/sandbox/fetch/fetcher.py validates the destination and
+#   then connects from a pinned socket directly (it does not speak HTTP CONNECT
+#   or honor proxy environment variables). With only the rules below applied,
+#   sandbox-fetch cannot reach the internet: egress is fail-closed by design.
+#   Before enabling live fetches in a deployed environment you must either
+#   (a) route sandbox-fetch's egress through a transparent/forced egress gateway
+#       that allowlists public destinations and blocks private ranges, or
+#   (b) add proxy-mode support to the fetcher so it uses SANDBOX_EGRESS_PROXY_URL.
+#   Do NOT "fix" this by adding a broad public 0.0.0.0/0 egress rule here.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-default-deny-all
+  namespace: phishguard-sandbox
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# DNS is required only by sandbox-fetch (hostname resolution before IP validation
+# in the fetcher). file/qr never resolve names and get no DNS rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-fetch-allow-dns-egress
+  namespace: phishguard-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sandbox-fetch
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Ingress to sandbox services only from api/worker pods in the application
+# namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-allow-ingress-from-app
+  namespace: phishguard-sandbox
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: phishguard
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: ["api", "worker"]
+      ports:
+        - protocol: TCP
+          port: 8100
+        - protocol: TCP
+          port: 8200
+        - protocol: TCP
+          port: 8300
+---
+# sandbox-fetch egress: ONLY the egress proxy (see the integration-gap note at
+# the top of this file before applying to live traffic).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-fetch-egress-proxy-only
+  namespace: phishguard-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sandbox-fetch
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: phishguard-egress # PLACEHOLDER namespace
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: egress-proxy
+      ports:
+        - protocol: TCP
+          port: 3128

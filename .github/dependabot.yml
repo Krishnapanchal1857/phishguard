@@ -1,0 +1,97 @@
+# Dependabot configuration for PhishGuard AI.
+# Security and version updates are grouped per ecosystem to keep PR noise low.
+# Review dependency PRs (especially GitHub Actions and Docker base images)
+# before merging; CI must pass and CODEOWNERS review applies.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - backend
+    groups:
+      backend-python:
+        patterns:
+          - "*"
+
+  - package-ecosystem: pip
+    directory: /ml-models
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:15"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 3
+    labels:
+      - dependencies
+      - ml-models
+    groups:
+      ml-python:
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:30"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - frontend
+    groups:
+      frontend-javascript:
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /browser-extension
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    labels:
+      - dependencies
+      - browser-extension
+    # The extension has no runtime npm dependencies (stdlib + node:test only);
+    # updates only matter if dev tooling is added later.
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:45"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - ci
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: docker
+    directories:
+      - /infrastructure/docker
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "06:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - containers
+    groups:
+      container-base-images:
+        patterns:
+          - "*"

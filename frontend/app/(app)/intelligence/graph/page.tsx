@@ -1,0 +1,2 @@
+import { GlassCard } from '@/components/glass/glass-card';
+export default function Page(){ return (<div className='space-y-6'><div><h1 className='type-h1 text-fg'>intelligence / graph</h1><p className='mt-2 text-sm text-fg-2'>This surface is scaffolded. Backend APIs exist; connect this page to them before production use.</p></div><GlassCard className='p-5'><p className='text-sm text-fg-2'>No fabricated data is shown.</p></GlassCard></div>); }

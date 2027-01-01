@@ -1,0 +1,124 @@
+# sandbox-fetch: URL retrieval with SSRF validation/IP pinning in the fetcher,
+# and egress ONLY to the allowlisting egress proxy (see sandbox-network-policies.yaml).
+# Runs on the dedicated, tainted sandbox node pool. No credentials are mounted:
+# the only environment source is the non-secret sandbox ConfigMap.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: phishguard-sandbox
+  namespace: phishguard-sandbox
+  labels:
+    app.kubernetes.io/part-of: phishguard-ai
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sandbox-fetch
+  namespace: phishguard-sandbox
+  labels:
+    app.kubernetes.io/name: sandbox-fetch
+    app.kubernetes.io/part-of: phishguard-ai
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sandbox-fetch
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sandbox-fetch
+        app.kubernetes.io/part-of: phishguard-ai
+    spec:
+      serviceAccountName: phishguard-sandbox
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      # Dedicated sandbox node pool: label nodes phishguard.io/pool=sandbox and
+      # taint them phishguard.io/sandbox=true:NoSchedule. Pods stay Pending until
+      # the pool exists, which is intentional.
+      nodeSelector:
+        phishguard.io/pool: sandbox
+      tolerations:
+        - key: phishguard.io/sandbox
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+        runAsGroup: 10002
+        fsGroup: 10002
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox-fetch
+          image: phishguard/sandbox-fetch:0.1.0 # PLACEHOLDER: replace with registry digest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8100
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: phishguard-sandbox-config # SANDBOX_EGRESS_PROXY_URL only; no secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sandbox-fetch
+  namespace: phishguard-sandbox
+  labels:
+    app.kubernetes.io/name: sandbox-fetch
+    app.kubernetes.io/part-of: phishguard-ai
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sandbox-fetch
+  ports:
+    - name: http
+      port: 8100
+      targetPort: http
+      protocol: TCP

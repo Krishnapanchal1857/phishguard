@@ -1,0 +1,415 @@
+# Prometheus alert rules for PhishGuard AI.
+#
+# Metric names and label rules are defined in infrastructure/observability/metric-contract.md.
+# Thresholds are INITIAL values for a private-beta deployment and must be calibrated
+# after load tests (architecture targets: docs/02-architecture.md section 13).
+#
+# Every annotation.runbook path is relative to this directory and is checked by
+# scripts/validate_infra.py. Scrape job names assumed here:
+#   phishguard-api, phishguard-workers, phishguard-sandbox, postgres, redis.
+#
+# Load with promtool:
+#   promtool check rules infrastructure/observability/alerts.yml
+groups:
+  - name: phishguard-api
+    interval: 30s
+    rules:
+      - alert: PhishGuardApiHighErrorRate
+        expr: |
+          (
+            sum(rate(phishguard_api_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(phishguard_api_requests_total[5m])), 1e-9)
+            > 0.05
+          )
+          and
+          sum(rate(phishguard_api_requests_total[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+          component: api
+        annotations:
+          summary: "API 5xx error ratio above 5% for 5 minutes"
+          description: "More than 5% of API responses are 5xx on {{ $labels.instance }} (aggregate). Check database/Redis health, recent deploys and provider errors before paging on-call."
+          runbook: runbooks/api-degraded.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardApiLatencyP95High
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(phishguard_api_request_duration_seconds_bucket[5m]))
+          ) > 1.0
+          and
+          sum(rate(phishguard_api_request_duration_seconds_count[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          component: api
+        annotations:
+          summary: "API p95 latency above 1s for 10 minutes"
+          description: "Server-side API p95 latency is {{ $value | humanizeDuration }}. Compare with the p95 targets in docs/02-architecture.md section 13 (auth/simple reads 300 ms, list/history 500 ms, graph 800 ms) and check DB/Redis saturation."
+          runbook: runbooks/api-degraded.md
+          dashboard: "PhishGuard Overview"
+
+  - name: phishguard-queue-workers
+    interval: 30s
+    rules:
+      - alert: PhishGuardInvestigationQueueBacklog
+        expr: |
+          max(phishguard_celery_queue_depth{queue="investigations"}) > 100
+        for: 10m
+        labels:
+          severity: warning
+          component: worker
+        annotations:
+          summary: "Investigation queue depth above 100 for 10 minutes"
+          description: "Queue depth is {{ $value }}. Check worker availability, task failure rate, admission limits and whether a provider outage is slowing tasks."
+          runbook: runbooks/investigation-stuck.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardQueueOldestJobAgeHigh
+        expr: |
+          max by (queue) (phishguard_celery_queue_oldest_age_seconds{queue=~"investigations|actions"}) > 120
+        for: 5m
+        labels:
+          severity: warning
+          component: worker
+        annotations:
+          summary: "Oldest queued job is older than 2 minutes on {{ $labels.queue }}"
+          description: "The oldest pending job on queue {{ $labels.queue }} has waited {{ $value | humanizeDuration }}. Quick scans should complete in under 60 s p95 when healthy."
+          runbook: runbooks/investigation-stuck.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardQueueOldestJobAgeCritical
+        expr: |
+          max by (queue) (phishguard_celery_queue_oldest_age_seconds{queue=~"investigations|actions"}) > 420
+        for: 5m
+        labels:
+          severity: critical
+          component: worker
+        annotations:
+          summary: "Oldest queued job is older than 7 minutes on {{ $labels.queue }}"
+          description: "Queue {{ $labels.queue }} is stalled or starved: oldest job age {{ $value | humanizeDuration }}. Workers may be down, broker unreachable, or concurrency exhausted."
+          runbook: runbooks/investigation-stuck.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardInvestigationStuck
+        expr: |
+          max(phishguard_investigations_stuck) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: worker
+        annotations:
+          summary: "Stuck in-progress investigations reported by maintenance sweep"
+          description: "{{ $value }} active investigation(s) are past their deadline plus grace period. They should be recovered or cancelled by the maintenance queue; check worker restarts and lease/checkpoint recovery."
+          runbook: runbooks/investigation-stuck.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardWorkerTaskFailureRateHigh
+        expr: |
+          (
+            sum(rate(phishguard_worker_tasks_total{outcome="failure"}[10m]))
+            /
+            clamp_min(sum(rate(phishguard_worker_tasks_total[10m])), 1e-9)
+            > 0.10
+          )
+          and
+          sum(rate(phishguard_worker_tasks_total[10m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+          component: worker
+        annotations:
+          summary: "Worker task failure ratio above 10% for 10 minutes"
+          description: "Failing tasks are {{ $value | humanizePercentage }} of completed attempts. Check worker logs for the failing task/queue, DB/Redis connectivity, and sandbox availability."
+          runbook: runbooks/investigation-stuck.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardWorkersUnavailable
+        expr: |
+          sum(up{job="phishguard-workers"}) < 1
+        for: 2m
+        labels:
+          severity: critical
+          component: worker
+        annotations:
+          summary: "No PhishGuard worker targets are reachable"
+          description: "Prometheus sees zero healthy targets for job phishguard-workers. Queues will stop draining; API submissions may still be accepted. Verify worker pods/processes and broker connectivity."
+          runbook: runbooks/investigation-stuck.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardRedisDown
+        expr: |
+          max(redis_up) == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: broker
+        annotations:
+          summary: "Redis is down or unreachable to the exporter"
+          description: "redis_up is 0. Redis is the Celery broker, rate-limit store and SSE fan-out. Expect queue stalls and 429/5xx pressure; check managed Redis health and failover."
+          runbook: runbooks/investigation-stuck.md
+          dashboard: "PhishGuard Overview"
+
+  - name: phishguard-agents-providers
+    interval: 30s
+    rules:
+      - alert: PhishGuardToolFailureRateHigh
+        expr: |
+          (
+            sum(rate(phishguard_tool_executions_total{outcome="failure"}[15m]))
+            /
+            clamp_min(sum(rate(phishguard_tool_executions_total[15m])), 1e-9)
+            > 0.20
+          )
+          and
+          sum(rate(phishguard_tool_executions_total[15m])) > 0.05
+        for: 15m
+        labels:
+          severity: warning
+          component: agents
+        annotations:
+          summary: "Tool execution failure ratio above 20% for 15 minutes"
+          description: "Tool failure ratio is {{ $value | humanizePercentage }}. Identify the failing tool_key in worker logs/traces; separate sandbox errors, provider errors and bugs."
+          runbook: runbooks/investigation-stuck.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardAgentFailureRateHigh
+        expr: |
+          (
+            sum(rate(phishguard_agent_runs_total{status=~"failed|cancelled|error"}[15m]))
+            /
+            clamp_min(sum(rate(phishguard_agent_runs_total[15m])), 1e-9)
+            > 0.15
+          )
+          and
+          sum(rate(phishguard_agent_runs_total[15m])) > 0.02
+        for: 15m
+        labels:
+          severity: warning
+          component: agents
+        annotations:
+          summary: "Agent run failure ratio above 15% for 15 minutes"
+          description: "Agent runs not completing are {{ $value | humanizePercentage }}. Check the graph step/tool errors in traces; cancellations from users are included, so confirm from logs."
+          runbook: runbooks/investigation-stuck.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardProviderCircuitOpen
+        expr: |
+          max by (provider) (phishguard_provider_circuit_state) == 2
+        for: 5m
+        labels:
+          severity: warning
+          component: providers
+        annotations:
+          summary: "Threat-intel/LLM circuit breaker open for provider {{ $labels.provider }}"
+          description: "Provider {{ $labels.provider }} is failing repeatedly and its breaker is open. Deterministic fallback should keep scans working; check provider status page, credentials and rate limits."
+          runbook: runbooks/provider-outage.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardProviderErrorRateHigh
+        expr: |
+          (
+            sum by (provider) (rate(phishguard_provider_requests_total{outcome=~"error|rate_limited"}[10m]))
+            /
+            clamp_min(sum by (provider) (rate(phishguard_provider_requests_total[10m])), 1e-9)
+            > 0.25
+          )
+          and
+          sum by (provider) (rate(phishguard_provider_requests_total[10m])) > 0.02
+        for: 10m
+        labels:
+          severity: warning
+          component: providers
+        annotations:
+          summary: "Provider {{ $labels.provider }} error rate above 25% for 10 minutes"
+          description: "Provider {{ $labels.provider }} errors/rate limits are {{ $value | humanizePercentage }} of calls. Check provider status, quota, credentials and breaker state."
+          runbook: runbooks/provider-outage.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardLlmSpendAnomaly
+        expr: |
+          sum(increase(phishguard_llm_cost_usd_total[1h])) > 50
+        for: 10m
+        labels:
+          severity: warning
+          component: providers
+        annotations:
+          summary: "LLM spend above $50 in the last hour"
+          description: "Metered LLM cost over 1h is ${{ $value | printf \"%.2f\" }}. LLM providers are disabled by default; if enabled, check org budgets, budget-exhaustion counters and for runaway loops. Adjust the threshold to your contracted budget."
+          runbook: runbooks/provider-outage.md
+          dashboard: "PhishGuard Overview"
+
+  - name: phishguard-approvals-actions
+    interval: 30s
+    rules:
+      - alert: PhishGuardApprovalBacklogHigh
+        expr: |
+          max(phishguard_approvals_pending) > 25
+        for: 15m
+        labels:
+          severity: warning
+          component: response
+        annotations:
+          summary: "More than 25 approval requests pending for 15 minutes"
+          description: "Pending approvals: {{ $value }}. Approvers may be unavailable or notifications failing; check approval-requested notifications and the response-action queue."
+          runbook: runbooks/approval-incident.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardApprovalOldestPendingTooOld
+        expr: |
+          max(phishguard_approval_oldest_pending_age_seconds) > 3600
+        for: 10m
+        labels:
+          severity: warning
+          component: response
+        annotations:
+          summary: "Oldest pending approval is older than 1 hour"
+          description: "Oldest pending approval age is {{ $value | humanizeDuration }}. Verify expiry handling and that approvers received notifications."
+          runbook: runbooks/approval-incident.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardActionVerificationFailures
+        expr: |
+          sum(increase(phishguard_action_verification_failures_total[15m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+          component: response
+        annotations:
+          summary: "Response action verification failed (never treat as completed)"
+          description: "At least one executed response action failed read-back verification in the last 15 minutes. Actions in question must remain verification_failed, be treated as an incident, and be investigated before retrying."
+          runbook: runbooks/approval-incident.md
+          dashboard: "PhishGuard Overview"
+
+  - name: phishguard-security-tenant
+    interval: 30s
+    rules:
+      - alert: PhishGuardRlsContextErrors
+        expr: |
+          sum(increase(phishguard_rls_context_errors_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+          component: security
+        annotations:
+          summary: "Row-level-security tenant context errors detected"
+          description: "The application recorded an operation attempted without a valid organisation RLS context, or a query was rejected by RLS. This should be zero. Treat as a potential tenant-isolation defect."
+          runbook: runbooks/tenant-isolation.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardTenantIsolationViolation
+        expr: |
+          sum(increase(phishguard_tenant_isolation_violations_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+          component: security
+        annotations:
+          summary: "Tenant isolation violation indicator is non-zero"
+          description: "A cross-organisation access or mismatched-org object indicator fired. This must be zero. Contain the affected endpoint and follow the tenant-isolation incident runbook."
+          runbook: runbooks/tenant-isolation.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardSsrfBlockedSpike
+        expr: |
+          sum(increase(phishguard_ssrf_blocked_total[10m])) > 20
+        for: 5m
+        labels:
+          severity: warning
+          component: sandbox
+        annotations:
+          summary: "SSRF-blocked events above 20 in 10 minutes"
+          description: "Sandbox/fetch controls blocked {{ $value }} SSRF-class attempts in 10 minutes. Could be abuse or a bypass attempt; review block reasons (never raw target URLs in logs)."
+          runbook: runbooks/sandbox-escape-containment.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardAuthFailureSpike
+        expr: |
+          sum(increase(phishguard_auth_failures_total[5m])) > 100
+        for: 5m
+        labels:
+          severity: warning
+          component: auth
+        annotations:
+          summary: "Authentication failures above 100 in 5 minutes"
+          description: "Credential-stuffing or password-spray pattern possible ({{ $value }} failures in 5m). Check rate-limit effectiveness, affected accounts and source distribution."
+          runbook: runbooks/auth-abuse.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardRefreshTokenReuseSpike
+        expr: |
+          sum(increase(phishguard_refresh_token_reuse_detected_total[15m])) > 3
+        for: 5m
+        labels:
+          severity: warning
+          component: auth
+        annotations:
+          summary: "Multiple refresh-token reuse detections in 15 minutes"
+          description: "{{ $value }} refresh-token reuse detections in 15m. Reuse triggers session-family revocation; multiple hits may indicate token theft. Consider rotating signing keys if compromise is suspected."
+          runbook: runbooks/auth-abuse.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardPermissionDeniedSpike
+        expr: |
+          sum(increase(phishguard_permission_denied_total[10m])) > 50
+        for: 5m
+        labels:
+          severity: warning
+          component: auth
+        annotations:
+          summary: "Permission-denied events above 50 in 10 minutes"
+          description: "Repeated authorization denials ({{ $value }} in 10m). Could be a client bug, privilege probing or mis-scoped API key; inspect permission labels and audit logs."
+          runbook: runbooks/auth-abuse.md
+          dashboard: "PhishGuard Overview"
+
+  - name: phishguard-sandbox-data
+    interval: 30s
+    rules:
+      - alert: PhishGuardSandboxCrashLoop
+        expr: |
+          sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace="phishguard-sandbox"}[15m])) > 3
+        for: 5m
+        labels:
+          severity: warning
+          component: sandbox
+        annotations:
+          summary: "Sandbox pod {{ $labels.pod }} restarted more than 3 times in 15 minutes"
+          description: "Repeated restarts on the isolated sandbox pool can be a crash triggered by a hostile artifact or an OOM/kill from resource exhaustion. Inspect termination reasons and the triggering job IDs (not raw content)."
+          runbook: runbooks/sandbox-escape-containment.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardSandboxJobFailureRateHigh
+        expr: |
+          (
+            sum(rate(phishguard_sandbox_jobs_total{outcome=~"failed|timeout"}[15m]))
+            /
+            clamp_min(sum(rate(phishguard_sandbox_jobs_total[15m])), 1e-9)
+            > 0.10
+          )
+          and
+          sum(rate(phishguard_sandbox_jobs_total[15m])) > 0.05
+        for: 15m
+        labels:
+          severity: warning
+          component: sandbox
+        annotations:
+          summary: "Sandbox job failure/timeout ratio above 10% for 15 minutes"
+          description: "Failed/timed-out sandbox jobs are {{ $value | humanizePercentage }}. Affected results must be surfaced as coverage gaps, never clean. Check sandbox logs, resource limits, egress proxy reachability."
+          runbook: runbooks/sandbox-escape-containment.md
+          dashboard: "PhishGuard Overview"
+
+      - alert: PhishGuardPostgresDown
+        expr: |
+          max(pg_up) == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "PostgreSQL is down or unreachable to the exporter"
+          description: "pg_up is 0. The API and workers cannot persist investigations, approvals or audit records. Check the managed database, credentials, network path and failover status; if data is lost or corrupted use the restore runbook."
+          runbook: runbooks/database-restore.md
+          dashboard: "PhishGuard Overview"

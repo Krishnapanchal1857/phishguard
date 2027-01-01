@@ -1,0 +1,65 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials*.json
+service-account*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+playwright-report/
+test-results/
+coverage/
+
+# Data, artifacts and runtime output
+backend/.data/
+uploads/
+artifacts/
+models/weights/
+*.onnx
+*.pt
+*.pth
+*.safetensors
+*.pkl
+*.joblib
+*.sqlite
+*.sqlite3
+*.log
+tmp/
+.cache/
+
+# Local infrastructure state
+.docker-data/
+volumes/
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db

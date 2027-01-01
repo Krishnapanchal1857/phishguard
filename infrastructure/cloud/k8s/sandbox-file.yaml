@@ -1,0 +1,109 @@
+# sandbox-file: static inspection of untrusted files. NO egress at all (default
+# deny NetworkPolicy allows no egress rule for this pod), no credentials, no host
+# mounts. Plain containers are not sufficient for deep detonation; that adapter
+# requires a microVM/gVisor-class isolated deployment (docs/06 section 6).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sandbox-file
+  namespace: phishguard-sandbox
+  labels:
+    app.kubernetes.io/name: sandbox-file
+    app.kubernetes.io/part-of: phishguard-ai
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sandbox-file
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sandbox-file
+        app.kubernetes.io/part-of: phishguard-ai
+    spec:
+      serviceAccountName: phishguard-sandbox
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      nodeSelector:
+        phishguard.io/pool: sandbox
+      tolerations:
+        - key: phishguard.io/sandbox
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+        runAsGroup: 10002
+        fsGroup: 10002
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox-file
+          image: phishguard/sandbox-file:0.1.0 # PLACEHOLDER: replace with registry digest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8200
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 150m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sandbox-file
+  namespace: phishguard-sandbox
+  labels:
+    app.kubernetes.io/name: sandbox-file
+    app.kubernetes.io/part-of: phishguard-ai
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sandbox-file
+  ports:
+    - name: http
+      port: 8200
+      targetPort: http
+      protocol: TCP

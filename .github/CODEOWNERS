@@ -1,0 +1,55 @@
+# CODEOWNERS for PhishGuard AI
+#
+# GitHub uses the LAST matching pattern, so workstream ownership rules come
+# first and security-review overlays come last.
+#
+# IMPORTANT: the @phishguard-ai/* teams below are placeholders until the GitHub
+# organization, teams and branch protection exist. Replace them with real user
+# or team handles and enable "Require review from Code Owners" on `main`.
+# Keep at least two reviewers on security-critical paths where team size allows.
+
+# Default: integrator / maintainers review everything.
+*                                        @phishguard-ai/maintainers
+
+# ---- Workstream ownership ---------------------------------------------------
+/backend/                                @phishguard-ai/backend-core
+/backend/sandbox/                        @phishguard-ai/intelligence-sandbox
+/backend/intelligence/                   @phishguard-ai/intelligence-sandbox
+/backend/workflows/                      @phishguard-ai/workflow-engine
+/backend/agents/                         @phishguard-ai/workflow-engine
+/backend/tools/                          @phishguard-ai/workflow-engine
+/backend/workers/                        @phishguard-ai/workflow-engine
+/frontend/                               @phishguard-ai/frontend
+/ml-models/                              @phishguard-ai/ml-models
+/infrastructure/                         @phishguard-ai/infra-extension
+/scripts/                                @phishguard-ai/infra-extension
+/browser-extension/                      @phishguard-ai/infra-extension
+/.github/                                @phishguard-ai/infra-extension
+/.env.example                            @phishguard-ai/infra-extension
+/docker-compose.yml                      @phishguard-ai/infra-extension
+/docs/                                   @phishguard-ai/maintainers
+
+# ---- Security review overlays (last match wins) -----------------------------
+# Auth, tenancy, RLS, permissions, approvals, action execution, secrets.
+/backend/security/                       @phishguard-ai/security-reviewers @phishguard-ai/backend-core
+/backend/api/                            @phishguard-ai/security-reviewers @phishguard-ai/backend-core
+/backend/database/                       @phishguard-ai/security-reviewers @phishguard-ai/backend-core
+/backend/services/auth*                  @phishguard-ai/security-reviewers @phishguard-ai/backend-core
+/backend/services/approvals*             @phishguard-ai/security-reviewers @phishguard-ai/backend-core
+/backend/services/actions*               @phishguard-ai/security-reviewers @phishguard-ai/backend-core
+/backend/services/object_storage*        @phishguard-ai/security-reviewers @phishguard-ai/backend-core
+/backend/workflows/                      @phishguard-ai/security-reviewers @phishguard-ai/workflow-engine
+/backend/tools/                          @phishguard-ai/security-reviewers @phishguard-ai/workflow-engine
+/backend/agents/                         @phishguard-ai/security-reviewers @phishguard-ai/workflow-engine
+/backend/sandbox/                        @phishguard-ai/security-reviewers @phishguard-ai/intelligence-sandbox
+/backend/intelligence/                   @phishguard-ai/security-reviewers @phishguard-ai/intelligence-sandbox
+
+# Sandbox isolation, egress policy, SSRF controls, secrets and release pipeline.
+/infrastructure/docker/                  @phishguard-ai/security-reviewers @phishguard-ai/infra-extension
+/infrastructure/cloud/                   @phishguard-ai/security-reviewers @phishguard-ai/infra-extension
+/infrastructure/observability/runbooks/  @phishguard-ai/security-reviewers @phishguard-ai/infra-extension
+/.github/                                @phishguard-ai/security-reviewers @phishguard-ai/infra-extension
+/scripts/                                @phishguard-ai/security-reviewers @phishguard-ai/infra-extension
+/browser-extension/                      @phishguard-ai/security-reviewers @phishguard-ai/infra-extension
+/.env.example                            @phishguard-ai/security-reviewers @phishguard-ai/infra-extension
+/docker-compose.yml                      @phishguard-ai/security-reviewers @phishguard-ai/infra-extension

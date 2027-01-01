@@ -1,0 +1,25 @@
+# Two namespaces: the application plane and a dedicated, tightly restricted
+# sandbox plane. Pod Security Admission "restricted" is enforced on both; the
+# sandbox namespace is additionally expected to run on a dedicated, tainted node
+# pool (see sandbox-*.yaml) with its own egress proxy.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: phishguard
+  labels:
+    app.kubernetes.io/part-of: phishguard-ai
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: phishguard-sandbox
+  labels:
+    app.kubernetes.io/part-of: phishguard-ai
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

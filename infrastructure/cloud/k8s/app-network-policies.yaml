@@ -1,0 +1,260 @@
+# NetworkPolicies for the application namespace (phishguard).
+#
+# Requires a CNI that enforces NetworkPolicy (Calico, Cilium, Antrea, ...).
+# On CNIs without enforcement these objects are stored but NOT enforced.
+#
+# Model: default-deny all ingress/egress, then allow only:
+#   * DNS to cluster DNS (all pods)
+#   * api ingress from the ingress controller namespace (PLACEHOLDER name) and
+#     metrics scrape (port 9464) from the monitoring namespace (PLACEHOLDER name)
+#   * frontend ingress from the ingress controller namespace
+#   * api/worker egress to private data endpoints on data ports, worker egress
+#     to the sandbox namespace and to public HTTPS/SMTP-submission only
+#   * migrate egress to private PostgreSQL on 5432 only
+#
+# IMPORTANT provider-neutral limits:
+#   * NetworkPolicy is L3/L4 only. It cannot restrict egress by FQDN or cloud
+#     service identity. For managed PostgreSQL/Redis/S3, replace the broad RFC1918
+#     rules below with your platform's private endpoint CIDRs (or a CNI FQDN /
+#     cloud security group / firewall policy) before production use. The RFC1918
+#     rules exist so the baseline works with in-VPC endpoints; they are NOT a
+#     substitute for cloud firewall egress rules.
+#   * 169.254.169.254 and the rest of link-local are excluded from every public
+#     egress rule (cloud metadata protection, docs/06 section 13).
+#   * Replace namespace labels `ingress-nginx`, `monitoring`, `phishguard-egress`
+#     with the labels your platform actually uses.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: phishguard
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: phishguard
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# api: accept public traffic only from the ingress controller and metrics
+# scrapes only from the monitoring namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-allow-ingress
+  namespace: phishguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx # PLACEHOLDER namespace
+      ports:
+        - protocol: TCP
+          port: 8000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring # PLACEHOLDER namespace
+      ports:
+        - protocol: TCP
+          port: 9464 # OTel Prometheus exporter on the api / worker pods
+---
+# api egress: private data endpoints (PostgreSQL, Redis, S3-compatible store)
+# and the sandbox services. No public internet egress is granted to the API.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-egress-data
+  namespace: phishguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  policyTypes:
+    - Egress
+  egress:
+    # Replace with your VPC / private endpoint CIDRs. Ports are limited to the
+    # data protocols the API actually needs.
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 5432 # PostgreSQL (managed, TLS required by the server)
+        - protocol: TCP
+          port: 6379 # Redis (TLS + AUTH)
+        - protocol: TCP
+          port: 9000 # S3-compatible endpoint (e.g. MinIO in-VPC); 443 also allowed
+        - protocol: TCP
+          port: 443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: phishguard-sandbox
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: ["sandbox-fetch", "sandbox-file", "sandbox-qr"]
+      ports:
+        - protocol: TCP
+          port: 8100
+        - protocol: TCP
+          port: 8200
+        - protocol: TCP
+          port: 8300
+---
+# worker egress: private data endpoints, the sandbox namespace, and public
+# HTTPS / SMTP-submission required for optional LLM + threat-intel providers and
+# email delivery. Private, loopback, link-local/metadata, CGNAT and reserved
+# ranges are excluded from the public rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: worker-egress
+  namespace: phishguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: worker
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+        - protocol: TCP
+          port: 9000
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 587
+        - protocol: TCP
+          port: 2525
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: phishguard-sandbox
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: ["sandbox-fetch", "sandbox-file", "sandbox-qr"]
+      ports:
+        - protocol: TCP
+          port: 8100
+        - protocol: TCP
+          port: 8200
+        - protocol: TCP
+          port: 8300
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16 # link-local incl. 169.254.169.254 metadata
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.0.2.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 198.51.100.0/24
+              - 203.0.113.0/24
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
+        - protocol: TCP
+          port: 443 # LLM / threat-intel APIs (TLS only; plaintext 80 not allowed)
+        - protocol: TCP
+          port: 587 # SMTP submission with STARTTLS
+---
+# migrate (batch Job): database migration credential only; egress to private
+# PostgreSQL 5432 and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migrate-egress
+  namespace: phishguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: migrate
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# frontend (optional container deployment): ingress from the ingress controller
+# only; no egress beyond DNS (browsers call the public API directly).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-allow-ingress
+  namespace: phishguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: frontend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx # PLACEHOLDER namespace
+      ports:
+        - protocol: TCP
+          port: 3000

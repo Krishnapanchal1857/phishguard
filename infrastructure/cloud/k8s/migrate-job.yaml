@@ -1,0 +1,73 @@
+# One-shot database migration task. Run once per release BEFORE rolling the API
+# and worker Deployments:
+#   kubectl -n phishguard delete job phishguard-migrate --ignore-not-found
+#   kubectl apply -f infrastructure/cloud/k8s/migrate-job.yaml
+#   kubectl -n phishguard wait --for=condition=complete job/phishguard-migrate --timeout=10m
+# (or wire it as a Helm pre-upgrade hook / CI pipeline step).
+#
+# Uses the migration credential (DATABASE_MIGRATION_URL) from phishguard-secrets;
+# the API and worker runtime credentials are separate least-privilege roles.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: phishguard-migrate
+  namespace: phishguard
+  labels:
+    app.kubernetes.io/name: migrate
+    app.kubernetes.io/part-of: phishguard-ai
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: migrate
+        app.kubernetes.io/part-of: phishguard-ai
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: phishguard/api:0.1.0 # PLACEHOLDER: same immutable digest as the API release
+          imagePullPolicy: IfNotPresent
+          command:
+            - alembic
+            - -c
+            - alembic.ini
+            - upgrade
+            - head
+          envFrom:
+            - configMapRef:
+                name: phishguard-config
+            - secretRef:
+                name: phishguard-migrate-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi

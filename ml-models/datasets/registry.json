@@ -1,0 +1,178 @@
+{
+  "registry_version": "dataset-registry-v1",
+  "updated_at": "2026-12-26",
+  "policy": "docs/dataset-policy.md",
+  "warning": "No licensed real-world dataset is bundled, selected or claimed. All real_world entries are status=pending with null license fields. The only usable entry is the in-repo synthetic demo generator, which is for pipeline tests only and must never be reported as real-world training data or production metrics.",
+  "datasets": [
+    {
+      "id": "synthetic-demo-v1",
+      "name": "Synthetic demo generator (in-repo, seeded) - pipeline tests only",
+      "kind": "synthetic_demo",
+      "is_synthetic": true,
+      "status": "available",
+      "registry_eligibility": "pipeline_tests_only",
+      "artifact_types": [
+        "url",
+        "email",
+        "message"
+      ],
+      "license": {
+        "name": "CC0-1.0 (in-repo generated synthetic strings; no third-party content)",
+        "spdx": "CC0-1.0",
+        "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "commercial_use": true,
+        "redistribution": true,
+        "notes": "The generator and its output strings are authored in this repository and contain no third-party or customer data. The license covers only these synthetic strings. Synthetic output must be labelled synthetic wherever stored, shown or reported."
+      },
+      "provenance": {
+        "status": "generated_in_repo",
+        "source": "phishguard_ml.datasets.generate_synthetic_records (seeded in-repo generator; no external data)",
+        "approved_for_training": false,
+        "approved_by": null,
+        "notes": "Synthetic demo data only. It is explicitly not approved for training production models and cannot make a model production-eligible. Never describe metrics from this data as detection performance."
+      },
+      "label_source": {
+        "description": "Synthetic generator-intrinsic labels (template family: phish vs benign). Not real-world labels and not human-annotated.",
+        "human_verified": false,
+        "method": "synthetic_generator_template_label"
+      },
+      "split_strategy": {
+        "type": "time_separated",
+        "timestamp_field": "observed_at",
+        "train_end": null,
+        "validation_end": null,
+        "description": "Timestamps span three non-overlapping periods (2/3 train, 1/6 validation, 1/6 test of the configured time span). Cutoffs are derived from observed_at quantiles; group IDs include the period so group isolation is meaningful."
+      },
+      "generator": {
+        "module": "phishguard_ml.datasets",
+        "function": "generate_synthetic_records",
+        "seed": 20261226,
+        "rows": 600,
+        "start_date": "2026-01-01T00:00:00Z",
+        "span_days": 90
+      },
+      "data_files": [],
+      "notes": "Seeded generator for pipeline, checksum, calibration and evaluation-harness tests only. Generated artifacts are labelled synthetic and deployment_status=not_deployed."
+    },
+    {
+      "id": "url-phishing-corpus-pending",
+      "name": "URL phishing corpus (not acquired)",
+      "kind": "real_world",
+      "is_synthetic": false,
+      "status": "pending",
+      "registry_eligibility": "not_eligible_pending_license",
+      "artifact_types": [
+        "url"
+      ],
+      "license": {
+        "name": null,
+        "spdx": null,
+        "url": null,
+        "commercial_use": null,
+        "redistribution": null,
+        "notes": "No dataset has been selected, reviewed, purchased or licensed. A candidate must permit commercial use and model training and must be reviewed against docs/dataset-policy.md before any license fields are filled in."
+      },
+      "provenance": {
+        "status": "not_established",
+        "source": null,
+        "approved_for_training": false,
+        "approved_by": null,
+        "notes": "Placeholder only. Provenance, labeling methodology, deduplication and time coverage are unknown. No data files exist in this repository."
+      },
+      "label_source": {
+        "description": null,
+        "human_verified": false,
+        "method": null
+      },
+      "split_strategy": {
+        "type": "time_separated",
+        "timestamp_field": "observed_at",
+        "train_end": null,
+        "validation_end": null,
+        "description": "Required when data is acquired: deduplicate by URL/domain/family, train on the older period, calibrate/validate on the next period, and test once on the latest unseen period. Fixed ISO-8601 cutoffs, data file hashes and license approval must be recorded before status can become available."
+      },
+      "data_files": [],
+      "notes": "Pending. Do not populate from unlicensed feeds or scraped sources. Candidate sources must be evaluated for license, redistribution, commercial-use and label-quality terms first."
+    },
+    {
+      "id": "email-phishing-corpus-pending",
+      "name": "Email phishing corpus (not acquired)",
+      "kind": "real_world",
+      "is_synthetic": false,
+      "status": "pending",
+      "registry_eligibility": "not_eligible_pending_license",
+      "artifact_types": [
+        "email"
+      ],
+      "license": {
+        "name": null,
+        "spdx": null,
+        "url": null,
+        "commercial_use": null,
+        "redistribution": null,
+        "notes": "No email corpus has been selected, reviewed or licensed. Raw email can contain personal data, so a candidate must document consent/legal basis, de-identification and retention terms in addition to commercial-use and training rights."
+      },
+      "provenance": {
+        "status": "not_established",
+        "source": null,
+        "approved_for_training": false,
+        "approved_by": null,
+        "notes": "Placeholder only. No customer mailboxes, customer emails or third-party corpora are present or permitted without explicit opt-in and de-identification."
+      },
+      "label_source": {
+        "description": null,
+        "human_verified": false,
+        "method": null
+      },
+      "split_strategy": {
+        "type": "time_separated",
+        "timestamp_field": "observed_at",
+        "train_end": null,
+        "validation_end": null,
+        "description": "Required when data is acquired: group by sender domain/campaign/family, deduplicate, train on older messages, validate/calibrate on a later period, test on the latest unseen period. ISO-8601 cutoffs and file hashes must be recorded."
+      },
+      "data_files": [],
+      "notes": "Pending. Until approved, the email model must not be trained on real data or marked active; the ml_classifier category stays missing evidence."
+    },
+    {
+      "id": "sms-scam-corpus-pending",
+      "name": "SMS/message scam corpus (not acquired)",
+      "kind": "real_world",
+      "is_synthetic": false,
+      "status": "pending",
+      "registry_eligibility": "not_eligible_pending_license",
+      "artifact_types": [
+        "message"
+      ],
+      "license": {
+        "name": null,
+        "spdx": null,
+        "url": null,
+        "commercial_use": null,
+        "redistribution": null,
+        "notes": "No SMS/message corpus has been selected, reviewed or licensed. A candidate must cover the intended languages (English, Hindi, Marathi, code-mixed) and document commercial-use, training and redistribution rights."
+      },
+      "provenance": {
+        "status": "not_established",
+        "source": null,
+        "approved_for_training": false,
+        "approved_by": null,
+        "notes": "Placeholder only. No real SMS/message content is present. Personal data, phone numbers and sender identifiers must be removed or minimized before intake."
+      },
+      "label_source": {
+        "description": null,
+        "human_verified": false,
+        "method": null
+      },
+      "split_strategy": {
+        "type": "time_separated",
+        "timestamp_field": "observed_at",
+        "train_end": null,
+        "validation_end": null,
+        "description": "Required when data is acquired: group by campaign/sender/family, deduplicate, train on older messages, validate/calibrate on a later period, test on the latest unseen period with per-language slices."
+      },
+      "data_files": [],
+      "notes": "Pending. A multilingual transformer is optional and not implemented in this package; no model is trained on real SMS data."
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+# Celery worker (queues: investigations, actions, maintenance).
+# Scale on queue depth/age with KEDA or your platform's queue scaler; CPU-based
+# HPA is only a starting baseline because workers are I/O-bound on providers.
+# One active lease per investigation is enforced in PostgreSQL by the backend
+# (docs/02 section 5.6), so extra replicas are safe for crash recovery.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: phishguard-worker
+  namespace: phishguard
+  labels:
+    app.kubernetes.io/part-of: phishguard-ai
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: phishguard
+  labels:
+    app.kubernetes.io/name: worker
+    app.kubernetes.io/part-of: phishguard-ai
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: worker
+        app.kubernetes.io/part-of: phishguard-ai
+    spec:
+      serviceAccountName: phishguard-worker
+      automountServiceAccountToken: false
+      # Long graceful period so in-flight investigations can checkpoint and requeue.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker
+      containers:
+        - name: worker
+          image: phishguard/worker:0.1.0 # PLACEHOLDER: replace with registry digest
+          imagePullPolicy: IfNotPresent
+          ports:
+            # Metrics port for the OTel Prometheus exporter when enabled.
+            - name: metrics
+              containerPort: 9464
+              protocol: TCP
+          command:
+            - celery
+            - -A
+            - workers.celery_app
+            - worker
+            - -Q
+            - investigations,actions,maintenance
+            - --loglevel=INFO
+            - --concurrency=4
+          envFrom:
+            - configMapRef:
+                name: phishguard-config
+            - secretRef:
+                name: phishguard-worker-secrets
+          env:
+            # Worker egress goes through the platform NAT/proxy; never disable
+            # TLS verification. Placeholder organization-specific settings.
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          # Broker round-trip proves both the worker process and Redis are alive.
+          startupProbe:
+            exec:
+              command:
+                - celery
+                - -A
+                - workers.celery_app
+                - inspect
+                - ping
+                - --timeout
+                - "5"
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            exec:
+              command:
+                - celery
+                - -A
+                - workers.celery_app
+                - inspect
+                - ping
+                - --timeout
+                - "8"
+            periodSeconds: 60
+            timeoutSeconds: 15
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1536Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
